@@ -1,150 +1,103 @@
-# DPI Engine — Deep Packet Inspection System
+# DPI Engine — Multithreaded Deep Packet Inspection in C++17
 
-Real-time network packet analyzer that captures live traffic, performs 
-Layer 7 protocol classification, and enforces application-level blocking rules.
+![C++17](https://img.shields.io/badge/C%2B%2B-17-blue) ![Build](https://img.shields.io/badge/build-CMake-green) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
-Built in C++ with a multi-threaded pipeline architecture.
+A packet analyzer that reads `.pcap` captures, classifies traffic by application (YouTube, Facebook, GitHub, etc.) at Layer 7, and enforces blocking rules by IP, app or domain, with no libpcap dependency.
 
----
+## Problem Statement
+Most traffic is HTTPS, so payload inspection isn't possible. But the TLS handshake leaks the destination domain (SNI) in plaintext before encryption starts. This project parses packets byte by byte, identifies the application from that signal, tracks flows statefully, and filters traffic at scale using a multithreaded pipeline.
 
-## What It Does
-
-- Captures packets from `.pcap` files and classifies them by application 
-  (YouTube, Facebook, DNS, HTTPS, etc.) using TLS SNI extraction
-- Blocks traffic by IP, application type, or domain pattern
-- Outputs filtered traffic to a new `.pcap` file with a processing report
-- Scales via a configurable thread pool (Load Balancers × Fast Path workers)
-
----
-
-## Architecture
-
-[PCAP Reader]
-│
-▼ hash(5-tuple) % N
-[Load Balancer Threads]      ← distribute flows consistently
-│
-▼ hash(5-tuple) % M
-[Fast Path Worker Threads]   ← each owns its own flow table (no lock contention)
-│
-▼
-[Output Queue → Writer Thread]
-
-Key design decision: consistent hashing on the 5-tuple ensures all packets 
-from the same TCP connection always reach the same Fast Path worker.
-This eliminates the need for shared locks on the flow table.
-
----
-
-## How SNI Extraction Works
-
-HTTPS traffic is encrypted — but the TLS Client Hello sends the target 
-domain in plaintext before encryption begins. The engine parses the 
-TLS handshake byte-by-byte to extract the Server Name Indication (SNI) 
-field, mapping it to an application type.
-
-Once a flow is identified (e.g., YouTube), all subsequent packets in 
-that 5-tuple are classified and blocked without re-inspection.
-
----
+## Features
+- Custom PCAP reader and Ethernet / IPv4 / TCP header parser (no external libraries)
+- TLS ClientHello parser for SNI extraction, plus HTTP Host header detection
+- Stateful flow tracking keyed on the 5-tuple
+- Rule engine: block by IP, application type or domain pattern
+- Configurable thread pool (Load Balancers × Fast-Path workers)
+- Writes filtered traffic to a new `.pcap` plus a summary report
 
 ## Tech Stack
-
-| Component | Technology |
-|-----------|-----------|
-| Packet capture | C++17, custom PCAP parser (no libpcap dependency) |
-| Protocol parsing | Manual byte-level parsing of Ethernet/IP/TCP headers |
-| SNI extraction | Custom TLS Client Hello parser |
+| Area | Technology |
+|---|---|
+| Language | C++17 |
 | Concurrency | `std::thread`, `std::mutex`, `std::condition_variable` |
-| Thread-safe queue | Custom bounded queue with producer-consumer signaling |
-| Build system | CMake |
+| Queues | Custom bounded thread-safe queue (producer–consumer) |
+| Parsing | Hand-written Ethernet/IP/TCP and TLS parsers |
+| Build | CMake |
+<!-- If the Java component exists in this repo, add a row for it. If not, remove it from your resume. -->
 
----
+## Architecture
+```mermaid
+flowchart TD
+    A[PCAP Reader] -->|hash 5-tuple % N| B[Load Balancer Threads]
+    B -->|hash 5-tuple % M| C[Fast-Path Workers<br/>own flow tables]
+    C --> D[Output Queue]
+    D --> E[Writer Thread → filtered .pcap]
+```
+**Key design decision:** hashing on the 5-tuple guarantees all packets of a connection reach the same Fast-Path worker. Each worker owns its flow table, so there is no shared mutable state and no lock contention on the hot path.
 
-## Build & Run
+**How SNI extraction works:** the TLS ClientHello carries the server name in plaintext. The parser walks the handshake bytes to the SNI extension, maps the domain to an application, and tags the flow. Later packets in that flow are classified and blocked without re-inspection.
 
+## Screenshots
+| Report output | Blocking in action |
+|---|---|
+| ![report](docs/img/report.png) | ![blocked](docs/img/blocked.png) |
+
+## Benchmarks
+| Threads (LB × FP) | Packets | Time | Throughput |
+|---|---|---|---|
+| 1 × 1 | [N] | [ms] | [pkts/s] |
+| 2 × 4 | [N] | [ms] | [pkts/s] |
+
+## How to Run
 ```bash
-# Clone
 git clone https://github.com/Nandini905/dpi-engine
 cd dpi-engine
-
-# Build (requires g++ with C++17, Linux/macOS)
 mkdir build && cd build
 cmake .. && make
 
-# Run — basic
-./dpi_engine ../test_dpi.pcap output.pcap
+# Basic
+./dpi_engine ../data/test_dpi.pcap output.pcap
 
-# Run — with blocking rules
-./dpi_engine ../test_dpi.pcap output.pcap \
-  --block-app YouTube \
-  --block-app TikTok \
-  --block-domain facebook \
-  --block-ip 192.168.1.50
+# With blocking rules
+./dpi_engine ../data/test_dpi.pcap output.pcap \
+  --block-app YouTube --block-app TikTok \
+  --block-domain facebook --block-ip 192.168.1.50
 
-# Configure thread pool
+# Tune the thread pool (2 LBs × 4 FPs = 8 threads)
 ./dpi_engine input.pcap output.pcap --lbs 2 --fps 4
-# Creates 2 LB threads × 4 FP threads = 8 processing threads
 
 # Generate test traffic
-python3 generate_test_pcap.py
+python3 scripts/generate_test_pcap.py
 ```
-
----
+Windows users: see [docs/WINDOWS_SETUP.md](docs/WINDOWS_SETUP.md).
 
 ## Sample Output
-╔══════════════════════════════════════════════════════╗
-║         DPI ENGINE v2.0 (Multi-threaded)             ║
-╠══════════════════════════════════════════════════════╣
-║  Total Packets : 77    Forwarded : 69    Dropped : 8 ║
-╠══════════════════════════════════════════════════════╣
-║  APPLICATION BREAKDOWN                               ║
-║  HTTPS    39   50.6%  ##########                     ║
-║  YouTube   4    5.2%  # (BLOCKED)                    ║
-║  Facebook  3    3.9%                                 ║
-╠══════════════════════════════════════════════════════╣
-║  DETECTED SNIs                                       ║
-║  www.youtube.com → YouTube (BLOCKED)                 ║
-║  www.facebook.com → Facebook                         ║
-║  github.com → GitHub                                 ║
-╚══════════════════════════════════════════════════════╝
-
----
+```
+Total Packets: 77   Forwarded: 69   Dropped: 8
+HTTPS 39 (50.6%) | YouTube 4 (BLOCKED) | Facebook 3
+www.youtube.com → YouTube (BLOCKED)
+github.com → GitHub
+```
 
 ## Project Structure
-dpi-engine/
-├── include/
-│   ├── pcap_reader.h          PCAP file I/O
-│   ├── packet_parser.h        Ethernet/IP/TCP header parsing
-│   ├── sni_extractor.h        TLS Client Hello + HTTP Host extraction
-│   ├── types.h                FiveTuple, AppType, Flow structs
-│   ├── rule_manager.h         IP/app/domain blocking rules
-│   ├── connection_tracker.h   Stateful flow tracking
-│   ├── load_balancer.h        LB thread — consistent hash dispatch
-│   ├── fast_path.h            FP thread — DPI + rule enforcement
-│   └── thread_safe_queue.h    Bounded queue with condition variables
-├── src/
-│   ├── main_working.cpp       Single-threaded version
-│   └── dpi_mt.cpp             Multi-threaded version
-├── generate_test_pcap.py      Generates test traffic
-├── test_dpi.pcap              Sample capture
-└── CMakeLists.txt
+```
+include/   headers (parser, SNI extractor, rule manager, flow tracker, queues)
+src/       single-thread and multi-thread entrypoints
+tests/     unit tests
+scripts/   test traffic generator
+data/      sample pcap
+docs/      setup guides, images
+```
 
----
+## Limitations
+- Works on `.pcap` files only (no live capture yet)
+- No QUIC/HTTP3 support (SNI sits inside UDP Initial packets)
+
+## Roadmap
+- [ ] Live capture via raw sockets / AF_PACKET
+- [ ] QUIC/HTTP3 SNI extraction
+- [ ] Web dashboard for traffic visualization
+- [ ] Unit tests and CI (GoogleTest + GitHub Actions)
 
 ## What I Learned
-
-- TCP/IP packet structure at the byte level — parsing without libraries
-- TLS handshake internals — how SNI leaks domain names before encryption
-- Lock-free flow table design using consistent hashing
-- Producer-consumer thread coordination with bounded queues
-- Trade-offs between single-threaded simplicity and multi-threaded throughput
-
----
-
-## Future Work
-
-- [ ] Live packet capture via raw sockets (currently PCAP files only)
-- [ ] QUIC/HTTP3 support (SNI in UDP Initial packets)
-- [ ] Web dashboard for real-time traffic visualization
-- [ ] ML-based anomaly detection for unknown protocols
+Byte-level protocol parsing, TLS handshake internals, flow-affinity design to avoid lock contention, and bounded producer–consumer queues.
