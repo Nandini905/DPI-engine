@@ -1,4 +1,5 @@
 # DPI Engine — Multithreaded Deep Packet Inspection in C++17
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Nandini905/DPI-engine)
 
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-blue) ![Build](https://img.shields.io/badge/build-CMake-green) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
