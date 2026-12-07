@@ -1,6 +1,8 @@
 # DPI Engine — Multithreaded Deep Packet Inspection in C++17
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Nandini905/DPI-engine)
 
+[![Technical evidence CI](https://github.com/Nandini905/DPI-engine/actions/workflows/technical-evidence.yml/badge.svg?branch=technical-evidence)](https://github.com/Nandini905/DPI-engine/actions/workflows/technical-evidence.yml)
+
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-blue) ![Build](https://img.shields.io/badge/build-CMake-green) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 A packet analyzer that reads `.pcap` captures, classifies traffic by application (YouTube, Facebook, GitHub, etc.) at Layer 7, and enforces blocking rules by IP, app or domain, with no libpcap dependency.
@@ -43,11 +45,32 @@ flowchart TD
 |---|---|
 | ![report](docs/img/report.png) | ![blocked](docs/img/blocked.png) |
 
-## Benchmarks
-| Threads (LB × FP) | Packets | Time | Throughput |
-|---|---|---|---|
-| 1 × 1 | [N] | [ms] | [pkts/s] |
-| 2 × 4 | [N] | [ms] | [pkts/s] |
+## Verified benchmark — current packet analyzer
+
+**221,025 packets/sec** median end-to-end throughput on synthetic Ethernet/IPv4/UDP PCAP traffic.
+
+| Run | Packets | Elapsed time |
+|---|---:|---:|
+| 1 | 10,000 | 44.93 ms |
+| 2 | 10,000 | 43.80 ms |
+| 3 | 10,000 | 47.03 ms |
+| 4 | 10,000 | 46.21 ms |
+| 5 | 10,000 | 45.24 ms |
+
+- Environment: GitHub Actions Linux x86-64 runner, CMake Release build.
+- Median: 45.24 ms; zero parsing errors in the synthetic benchmark.
+- Smoke tests passed for little- and big-endian PCAP, UDP decoding and invalid global header rejection.
+- [Verified CI run and downloadable evidence artifact](https://github.com/Nandini905/DPI-engine/actions/runs/47761816998) (2026-12-07).
+
+Reproduce on Linux:
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+python3 tests/verify_cli.py build/packet_analyzer
+```
+
+Scope: this measures the current CMake target `packet_analyzer`, including file reading, CLI formatting, subprocess startup and output capture. It does not establish multithreaded DPI throughput, classification accuracy or thread scalability. The advanced DPI architecture and commands below are not validated by this CI run; the current CMake target uses `packet_analyzer <pcap_file> [max_packets]`.
 
 ## How to Run
 ```bash
@@ -98,7 +121,8 @@ docs/      setup guides, images
 - [ ] Live capture via raw sockets / AF_PACKET
 - [ ] QUIC/HTTP3 SNI extraction
 - [ ] Web dashboard for traffic visualization
-- [ ] Unit tests and CI (GoogleTest + GitHub Actions)
+- [x] CLI smoke tests and benchmark CI (Python + GitHub Actions)
+- [ ] Dedicated unit tests and multithreaded DPI benchmarks
 
 ## What I Learned
 Byte-level protocol parsing, TLS handshake internals, flow-affinity design to avoid lock contention, and bounded producer–consumer queues.
