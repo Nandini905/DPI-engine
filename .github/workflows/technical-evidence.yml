@@ -1,0 +1,23 @@
+name: Technical evidence
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
+      - name: Test and benchmark
+        run: |
+          set -o pipefail
+          python3 tests/verify_cli.py build/packet_analyzer | tee evidence.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: technical-evidence
+          path: evidence.txt
